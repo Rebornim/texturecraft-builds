@@ -28,6 +28,10 @@ on:
         description: "exe job: the app package to build, e.g. texturecraft or deckcraft (the .exe has its name)"
         required: false
         default: "texturecraft"
+      profile:
+        description: "exe job: release (default) or dev (much faster to build, a little slower to run; for trying a branch)"
+        required: false
+        default: "release"
       repository:
         description: "Repository to check out"
         required: false
@@ -67,13 +71,14 @@ jobs:
         run: rustup toolchain install "$TOOLCHAIN" --profile minimal && rustup default "$TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: exe-windows-${{ inputs.package }}
+          shared-key: exe-windows-${{ inputs.package }}-${{ inputs.profile }}
       - name: Build
         shell: bash
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
           PACKAGE: ${{ inputs.package }}
-        run: cargo build --release -p "$PACKAGE"
+          PROFILE: ${{ inputs.profile }}
+        run: if [ "$PROFILE" = dev ]; then cargo build -p "$PACKAGE" && mkdir -p target/release && cp "target/debug/$PACKAGE.exe" target/release/; else cargo build --release -p "$PACKAGE"; fi
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ inputs.package }}-exe

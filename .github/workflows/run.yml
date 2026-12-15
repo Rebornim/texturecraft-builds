@@ -24,6 +24,10 @@ on:
         description: "Free text shown in the run name, e.g. the session or PR"
         required: false
         default: ""
+      package:
+        description: "exe job: the app package to build, e.g. texturecraft or deckcraft (the .exe has its name)"
+        required: false
+        default: "texturecraft"
       repository:
         description: "Repository to check out"
         required: false
@@ -45,7 +49,7 @@ jobs:
   exe:
     if: inputs.job == 'exe'
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
@@ -63,16 +67,17 @@ jobs:
         run: rustup toolchain install "$TOOLCHAIN" --profile minimal && rustup default "$TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: exe-windows
+          shared-key: exe-windows-${{ inputs.package }}
       - name: Build
         shell: bash
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
-        run: cargo build --release -p texturecraft
+          PACKAGE: ${{ inputs.package }}
+        run: cargo build --release -p "$PACKAGE"
       - uses: actions/upload-artifact@v4
         with:
-          name: texturecraft-exe
-          path: target/release/texturecraft.exe
+          name: ${{ inputs.package }}-exe
+          path: target/release/${{ inputs.package }}.exe
           retention-days: 14
 
   test:

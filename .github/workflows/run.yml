@@ -8,9 +8,9 @@ on:
         description: "Branch, tag or commit of the repository to build"
         required: true
       job:
-        description: "exe (Windows release build), test (cargo test on Ubuntu), snapshots (test with a software GPU, pictures uploaded), run (any bash command on Ubuntu, e.g. old-vs-new timings; full history checked out)"
+        description: "exe (Windows release build), test (cargo test on Ubuntu), snapshots (test with a software GPU, pictures uploaded), run (any bash command on Ubuntu, e.g. old-vs-new timings; full history checked out), package (the release packaging scripts on Windows, Ubuntu 22.04 and macOS, unsigned, each package smoke-tested from its install)"
         type: choice
-        options: [exe, test, snapshots, run]
+        options: [exe, test, snapshots, run, package]
         default: test
       args:
         description: "Arguments after `cargo test` (test and snapshots jobs), e.g. -p texturecraft-engine --test session"
@@ -154,5 +154,258 @@ jobs:
         if: always()
         with:
           name: run-out
+          path: out/
+          retention-days: 14
+
+  package-linux:
+    if: inputs.job == 'package'
+    # The release builds Linux on 22.04 (glibc 2.35), so the binaries run on newer distros too
+    runs-on: ubuntu-22.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-fonts
+          ref: ${{ env.CRAFT_FONTS_REF }}
+          path: craft-fonts
+          persist-credentials: false
+      - uses: storytold/craft-common-actions/actions/install-linux-deps@main
+        with:
+          deb-arch: amd64
+      - name: Install Rust
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal && rustup default "$TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: package-linux
+      - name: Package (AppImage, deb, rpm, tar.gz)
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+        run: packaging/linux/package.sh
+      - name: Flatpak bundle
+        run: |
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils librsvg2-common
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          packaging/linux/flatpak-bundle.sh dist/release/texturecraft-*-linux-x86_64.tar.gz
+      - name: Smoke-test each package from its install
+        run: |
+          # A package must find the built-in environments in its own folder: the checkout's
+          # assets/hdr (compiled in as the development fallback) is moved away first.
+          smoke() {
+            local name="$1"; shift
+            local d="$PWD/smoke/$name"
+            mkdir -p "$d"
+            "$@" new builtin:cube "$d/p.tcraft" --resolution 64
+            for env in "Three-Point Studio" "Venice Sunset"; do
+              "$@" run "$d/p.tcraft" display.set "{\"environment\":\"$env\"}" -o "$d/lit.tcraft"
+              "$@" render "$d/lit.tcraft" "$d/${env// /_}.png" --size 64x64 2> "$d/err.txt" || { cat "$d/err.txt"; return 1; }
+              cat "$d/err.txt"
+              if grep -qi warning "$d/err.txt"; then echo "FAIL $name: $env not found"; return 1; fi
+            done
+            echo "ok $name: both environments read from the package" | tee -a out/smoke.txt
+          }
+          # The control: a binary with no package folder must warn, or the check proves nothing.
+          control() {
+            local d="$PWD/smoke/control"
+            mkdir -p "$d"
+            "$@" new builtin:cube "$d/p.tcraft" --resolution 64
+            "$@" run "$d/p.tcraft" display.set '{"environment":"Venice Sunset"}' -o "$d/lit.tcraft"
+            "$@" render "$d/lit.tcraft" "$d/c.png" --size 64x64 2> "$d/err.txt"
+            cat "$d/err.txt"
+            grep -qi warning "$d/err.txt" || { echo "FAIL control: the bare binary found environments"; return 1; }
+            echo "ok control: the bare build binary warns without a package folder" | tee -a out/smoke.txt
+          }
+          mkdir -p out
+          mv assets/hdr assets/hdr.away
+          unset TEXTURECRAFT_STARTER_ASSETS
+
+          control target/release/texturecraft-cli
+          mkdir -p inst/tar inst/deb
+          tar -xzf dist/release/texturecraft-*-linux-x86_64.tar.gz -C inst/tar --strip-components=1
+          smoke tar inst/tar/bin/texturecraft-cli
+          dpkg -x dist/release/texturecraft-*-linux-x86_64.deb inst/deb
+          smoke deb inst/deb/usr/bin/texturecraft-cli
+          (cd inst && APPIMAGE_EXTRACT_AND_RUN=1 ../dist/release/texturecraft-*-linux-x86_64.AppImage --appimage-extract >/dev/null)
+          smoke appimage inst/squashfs-root/usr/bin/texturecraft-cli
+          smoke flatpak flatpak run --filesystem="$PWD/smoke" --command=texturecraft-cli ai.storyteller.texturecraft
+          dpkg -c dist/release/texturecraft-*-linux-x86_64.deb | grep assets/hdr | tee out/deb-assets.txt
+          ls -l dist/release | tee out/sizes.txt
+          ldd target/release/texturecraft | grep libc.so | tee out/glibc.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux-tar
+          path: dist/release/*.tar.gz
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-linux-out
+          path: out/
+          retention-days: 14
+
+  package-windows:
+    if: inputs.job == 'package'
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-fonts
+          ref: ${{ env.CRAFT_FONTS_REF }}
+          path: craft-fonts
+          persist-credentials: false
+      - name: Install Rust
+        shell: bash
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal --target x86_64-pc-windows-msvc && rustup default "$TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: package-windows
+      - name: Install WiX 5
+        shell: pwsh
+        run: dotnet tool install --global wix --version 5.0.2
+      - name: Package (MSI, portable zip)
+        shell: pwsh
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+        run: ./packaging/windows/package.ps1 -Arch x64
+      - name: Install the MSI
+        shell: pwsh
+        run: |
+          $msi = (Get-Item dist/release/*.msi).FullName
+          $p = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn', '/l*v', 'msi.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content msi.log -Tail 50; throw "msiexec exit $($p.ExitCode)" }
+      - name: Smoke-test each package from its install
+        shell: bash
+        run: |
+          # A package must find the built-in environments in its own folder: the checkout's
+          # assets/hdr (compiled in as the development fallback) is moved away first.
+          smoke() {
+            local name="$1"; shift
+            local d="$PWD/smoke/$name"
+            mkdir -p "$d"
+            "$@" new builtin:cube "$d/p.tcraft" --resolution 64
+            for env in "Three-Point Studio" "Venice Sunset"; do
+              "$@" run "$d/p.tcraft" display.set "{\"environment\":\"$env\"}" -o "$d/lit.tcraft"
+              "$@" render "$d/lit.tcraft" "$d/${env// /_}.png" --size 64x64 2> "$d/err.txt" || { cat "$d/err.txt"; return 1; }
+              cat "$d/err.txt"
+              if grep -qi warning "$d/err.txt"; then echo "FAIL $name: $env not found"; return 1; fi
+            done
+            echo "ok $name: both environments read from the package" | tee -a out/smoke.txt
+          }
+          # The control: a binary with no package folder must warn, or the check proves nothing.
+          control() {
+            local d="$PWD/smoke/control"
+            mkdir -p "$d"
+            "$@" new builtin:cube "$d/p.tcraft" --resolution 64
+            "$@" run "$d/p.tcraft" display.set '{"environment":"Venice Sunset"}' -o "$d/lit.tcraft"
+            "$@" render "$d/lit.tcraft" "$d/c.png" --size 64x64 2> "$d/err.txt"
+            cat "$d/err.txt"
+            grep -qi warning "$d/err.txt" || { echo "FAIL control: the bare binary found environments"; return 1; }
+            echo "ok control: the bare build binary warns without a package folder" | tee -a out/smoke.txt
+          }
+          mkdir -p out
+          mv assets/hdr assets/hdr.away
+          unset TEXTURECRAFT_STARTER_ASSETS
+
+          control target/x86_64-pc-windows-msvc/release/texturecraft-cli.exe
+          mkdir -p inst/zip
+          unzip -q dist/release/texturecraft-*-windows-x64-portable.zip -d inst/zip
+          smoke zip inst/zip/texturecraft-*-portable/texturecraft-cli.exe
+          smoke msi "/c/Program Files/TextureCraft/texturecraft-cli.exe"
+          ls "/c/Program Files/TextureCraft/assets/hdr" | tee out/msi-assets.txt
+          ls -l dist/release | tee out/sizes.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows-zip
+          path: dist/release/*.zip
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows-msi
+          path: dist/release/*.msi
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-windows-out
+          path: out/
+          retention-days: 14
+
+  package-macos:
+    if: inputs.job == 'package'
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: storytold/craft-fonts
+          ref: ${{ env.CRAFT_FONTS_REF }}
+          path: craft-fonts
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal --target aarch64-apple-darwin && rustup default "$TOOLCHAIN"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: package-macos
+      - name: Package (ad-hoc signed app bundle and DMG)
+        env:
+          CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
+        run: packaging/macos/package.sh --arch aarch64
+      - name: Smoke-test the bundle from the DMG
+        run: |
+          # A package must find the built-in environments in its own folder: the checkout's
+          # assets/hdr (compiled in as the development fallback) is moved away first.
+          smoke() {
+            local name="$1"; shift
+            local d="$PWD/smoke/$name"
+            mkdir -p "$d"
+            "$@" new builtin:cube "$d/p.tcraft" --resolution 64
+            for env in "Three-Point Studio" "Venice Sunset"; do
+              "$@" run "$d/p.tcraft" display.set "{\"environment\":\"$env\"}" -o "$d/lit.tcraft"
+              "$@" render "$d/lit.tcraft" "$d/${env// /_}.png" --size 64x64 2> "$d/err.txt" || { cat "$d/err.txt"; return 1; }
+              cat "$d/err.txt"
+              if grep -qi warning "$d/err.txt"; then echo "FAIL $name: $env not found"; return 1; fi
+            done
+            echo "ok $name: both environments read from the package" | tee -a out/smoke.txt
+          }
+          # The control: a binary with no package folder must warn, or the check proves nothing.
+          control() {
+            local d="$PWD/smoke/control"
+            mkdir -p "$d"
+            "$@" new builtin:cube "$d/p.tcraft" --resolution 64
+            "$@" run "$d/p.tcraft" display.set '{"environment":"Venice Sunset"}' -o "$d/lit.tcraft"
+            "$@" render "$d/lit.tcraft" "$d/c.png" --size 64x64 2> "$d/err.txt"
+            cat "$d/err.txt"
+            grep -qi warning "$d/err.txt" || { echo "FAIL control: the bare binary found environments"; return 1; }
+            echo "ok control: the bare build binary warns without a package folder" | tee -a out/smoke.txt
+          }
+          mkdir -p out
+          mv assets/hdr assets/hdr.away
+          unset TEXTURECRAFT_STARTER_ASSETS
+
+          control target/aarch64-apple-darwin/release/texturecraft-cli
+          hdiutil attach dist/release/texturecraft-*-macos-aarch64.dmg -mountpoint /tmp/tc-dmg -nobrowse
+          smoke dmg /tmp/tc-dmg/TextureCraft.app/Contents/MacOS/texturecraft-cli
+          codesign --verify --strict --deep --verbose=2 /tmp/tc-dmg/TextureCraft.app 2>&1 | tee out/codesign.txt
+          ls /tmp/tc-dmg/TextureCraft.app/Contents/Resources/assets/hdr | tee out/bundle-assets.txt
+          ls -l dist/release | tee out/sizes.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-macos-out
           path: out/
           retention-days: 14

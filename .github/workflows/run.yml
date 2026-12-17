@@ -341,6 +341,16 @@ jobs:
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
         run: ./packaging/windows/package.ps1 -Arch x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows-zip
+          path: dist/release/*.zip
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-windows-msi
+          path: dist/release/*.msi
+          retention-days: 14
       - name: Install the MSI
         shell: pwsh
         run: |
@@ -382,21 +392,11 @@ jobs:
 
           control target/x86_64-pc-windows-msvc/release/texturecraft-cli.exe
           mkdir -p inst/zip
-          unzip -q dist/release/texturecraft-*-windows-x64-portable.zip -d inst/zip
+          7z x -bd -y -oinst/zip dist/release/texturecraft-*-windows-x64-portable.zip >/dev/null
           smoke zip inst/zip/texturecraft-*-portable/texturecraft-cli.exe
           smoke msi "/c/Program Files/TextureCraft/texturecraft-cli.exe"
           ls "/c/Program Files/TextureCraft/assets/hdr" | tee out/msi-assets.txt
           ls -l dist/release | tee out/sizes.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-windows-zip
-          path: dist/release/*.zip
-          retention-days: 14
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-windows-msi
-          path: dist/release/*.msi
-          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -32,6 +32,10 @@ on:
         description: "exe job: release (default) or dev (much faster to build, a little slower to run; for trying a branch)"
         required: false
         default: "release"
+      macos_arch:
+        description: "package job: macOS architecture, aarch64 (macos-latest) or x86_64 (macos-15-intel, when arm64 runners are short)"
+        required: false
+        default: "aarch64"
       os:
         description: "package job: all, linux, windows or macos"
         required: false
@@ -402,7 +406,7 @@ jobs:
 
   package-macos:
     if: inputs.job == 'package' && (inputs.os == 'all' || inputs.os == 'macos')
-    runs-on: macos-latest
+    runs-on: ${{ inputs.macos_arch == 'x86_64' && 'macos-15-intel' || 'macos-latest' }}
     timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
@@ -417,14 +421,14 @@ jobs:
           path: craft-fonts
           persist-credentials: false
       - name: Install Rust
-        run: rustup toolchain install "$TOOLCHAIN" --profile minimal --target aarch64-apple-darwin && rustup default "$TOOLCHAIN"
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal --target ${{ inputs.macos_arch }}-apple-darwin && rustup default "$TOOLCHAIN"
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: package-macos
       - name: Package (ad-hoc signed app bundle and DMG)
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
-        run: packaging/macos/package.sh --arch aarch64
+        run: packaging/macos/package.sh --arch ${{ inputs.macos_arch }}
       - name: Smoke-test the bundle from the DMG
         run: |
           # A package must find the built-in environments in its own folder: the checkout's
@@ -457,8 +461,8 @@ jobs:
           mv assets/hdr assets/hdr.away
           unset TEXTURECRAFT_STARTER_ASSETS
 
-          control target/aarch64-apple-darwin/release/texturecraft-cli
-          hdiutil attach dist/release/texturecraft-*-macos-aarch64.dmg -mountpoint /tmp/tc-dmg -nobrowse
+          control target/${{ inputs.macos_arch }}-apple-darwin/release/texturecraft-cli
+          hdiutil attach dist/release/texturecraft-*-macos-${{ inputs.macos_arch }}.dmg -mountpoint /tmp/tc-dmg -nobrowse
           smoke dmg /tmp/tc-dmg/TextureCraft.app/Contents/MacOS/texturecraft-cli
           codesign --verify --strict --deep --verbose=2 /tmp/tc-dmg/TextureCraft.app 2>&1 | tee out/codesign.txt
           ls /tmp/tc-dmg/TextureCraft.app/Contents/Resources/assets/hdr | tee out/bundle-assets.txt

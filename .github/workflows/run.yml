@@ -32,6 +32,10 @@ on:
         description: "exe job: release (default) or dev (much faster to build, a little slower to run; for trying a branch)"
         required: false
         default: "release"
+      os:
+        description: "package job: all, linux, windows or macos"
+        required: false
+        default: "all"
       repository:
         description: "Repository to check out"
         required: false
@@ -158,7 +162,7 @@ jobs:
           retention-days: 14
 
   package-linux:
-    if: inputs.job == 'package'
+    if: inputs.job == 'package' && (inputs.os == 'all' || inputs.os == 'linux')
     # The release builds Linux on 22.04 (glibc 2.35), so the binaries run on newer distros too
     runs-on: ubuntu-22.04
     timeout-minutes: 150
@@ -186,11 +190,11 @@ jobs:
         env:
           CRAFT_FONTS_DIR: ${{ github.workspace }}/craft-fonts
         run: packaging/linux/package.sh
-      - name: Flatpak bundle
-        run: |
-          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils librsvg2-common
-          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          packaging/linux/flatpak-bundle.sh dist/release/texturecraft-*-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-linux-tar
+          path: dist/release/*.tar.gz
+          retention-days: 14
       - name: Smoke-test each package from its install
         run: |
           # A package must find the built-in environments in its own folder: the checkout's
@@ -231,15 +235,9 @@ jobs:
           smoke deb inst/deb/usr/bin/texturecraft-cli
           (cd inst && APPIMAGE_EXTRACT_AND_RUN=1 ../dist/release/texturecraft-*-linux-x86_64.AppImage --appimage-extract >/dev/null)
           smoke appimage inst/squashfs-root/usr/bin/texturecraft-cli
-          smoke flatpak flatpak run --filesystem="$PWD/smoke" --command=texturecraft-cli ai.storyteller.texturecraft
           dpkg -c dist/release/texturecraft-*-linux-x86_64.deb | grep assets/hdr | tee out/deb-assets.txt
           ls -l dist/release | tee out/sizes.txt
-          ldd target/release/texturecraft | grep libc.so | tee out/glibc.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: package-linux-tar
-          path: dist/release/*.tar.gz
-          retention-days: 14
+          objdump -T target/release/texturecraft | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1 | tee out/glibc.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -247,8 +245,70 @@ jobs:
           path: out/
           retention-days: 14
 
+  package-flatpak:
+    needs: package-linux
+    # The release builds its Flatpak on 24.04 (22.04's flatpak-builder has no appstream-compose)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: package-linux-tar
+          path: dist/release
+      - name: Flatpak bundle (the script installs it and runs it)
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends flatpak flatpak-builder elfutils librsvg2-common
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          packaging/linux/flatpak-bundle.sh dist/release/texturecraft-*-linux-x86_64.tar.gz
+      - name: Smoke-test the installed Flatpak
+        run: |
+          # A package must find the built-in environments in its own folder: the checkout's
+          # assets/hdr (compiled in as the development fallback) is moved away first.
+          smoke() {
+            local name="$1"; shift
+            local d="$PWD/smoke/$name"
+            mkdir -p "$d"
+            "$@" new builtin:cube "$d/p.tcraft" --resolution 64
+            for env in "Three-Point Studio" "Venice Sunset"; do
+              "$@" run "$d/p.tcraft" display.set "{\"environment\":\"$env\"}" -o "$d/lit.tcraft"
+              "$@" render "$d/lit.tcraft" "$d/${env// /_}.png" --size 64x64 2> "$d/err.txt" || { cat "$d/err.txt"; return 1; }
+              cat "$d/err.txt"
+              if grep -qi warning "$d/err.txt"; then echo "FAIL $name: $env not found"; return 1; fi
+            done
+            echo "ok $name: both environments read from the package" | tee -a out/smoke.txt
+          }
+          # The control: a binary with no package folder must warn, or the check proves nothing.
+          control() {
+            local d="$PWD/smoke/control"
+            mkdir -p "$d"
+            "$@" new builtin:cube "$d/p.tcraft" --resolution 64
+            "$@" run "$d/p.tcraft" display.set '{"environment":"Venice Sunset"}' -o "$d/lit.tcraft"
+            "$@" render "$d/lit.tcraft" "$d/c.png" --size 64x64 2> "$d/err.txt"
+            cat "$d/err.txt"
+            grep -qi warning "$d/err.txt" || { echo "FAIL control: the bare binary found environments"; return 1; }
+            echo "ok control: the bare build binary warns without a package folder" | tee -a out/smoke.txt
+          }
+          mkdir -p out
+          mv assets/hdr assets/hdr.away
+          unset TEXTURECRAFT_STARTER_ASSETS
+          smoke flatpak flatpak run --filesystem="$PWD/smoke" --command=texturecraft-cli ai.storyteller.texturecraft
+          flatpak run --command=sh ai.storyteller.texturecraft -c 'ls /app/share/texturecraft/assets/hdr' | tee out/flatpak-assets.txt
+          ls -l dist/release | tee out/sizes.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: package-flatpak-out
+          path: out/
+          retention-days: 14
+
   package-windows:
-    if: inputs.job == 'package'
+    if: inputs.job == 'package' && (inputs.os == 'all' || inputs.os == 'windows')
     runs-on: windows-latest
     timeout-minutes: 150
     steps:
@@ -341,7 +401,7 @@ jobs:
           retention-days: 14
 
   package-macos:
-    if: inputs.job == 'package'
+    if: inputs.job == 'package' && (inputs.os == 'all' || inputs.os == 'macos')
     runs-on: macos-latest
     timeout-minutes: 150
     steps:

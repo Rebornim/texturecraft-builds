@@ -1,35 +1,76 @@
-import json, sys, time
-from PIL import ImageGrab
+import json, sys, time, traceback
 from tcdrive import App
 
 exe, build = sys.argv[1:3]
-app = App(exe)
-inspect = app.call("ui.inspect")
-json.dump(inspect, open("out/inspect.json", "w"), indent=1)
-json.dump(app.run("tool.state"), open("out/tool.json", "w"), indent=1)
-json.dump(app.call("command.run", {"id": "viewport.symmetry.state"}) if False else app.call("session.inspect"), open("out/session.json", "w"), indent=1)
-ImageGrab.grab().save("out/desktop.png")
-start = app.shot("00-start")
-W, H = start.size
-x, y, w, h = inspect["viewport"]
-print("window", W, H, "viewport", x, y, w, h)
-cx, cy = x + w / 2, y + h / 2
+BEFORE = build == "before"
 
-for name, steps, ms in [("jump1", 1, 30), ("steps3", 3, 40), ("steps8", 8, 16), ("steps32", 32, 8), ("steps160", 160, 2)]:
+
+def phase(fn, *size):
+    print("==", fn.__name__, size, flush=True)
+    app = None
     try:
-        app.drag((cx - 80, cy), (cx + 80, cy), steps, ms); time.sleep(4)
-        app.move(W / 2, 4); time.sleep(.6); app.shot(f"10-stroke-{name}")
-        s = app.call("session.inspect"); print(name, json.dumps(s.get("history"))[:300])
-        app.run("edit.undo"); time.sleep(3)
-    except Exception as e:
-        print("stroke", name, "failed:", e)
+        app = App(exe, *size); time.sleep(25)
+        app.call("debug.frames"); time.sleep(4)
+        print("frames", json.dumps(app.call("debug.frames"))[:400], flush=True)
+        fn(app)
+    except (Exception, SystemExit):
+        traceback.print_exc(); sys.stderr.flush()
+    finally:
+        if app: app.close()
 
-app.run("tool.clone"); time.sleep(1.5); app.shot("20-clone-none")
-app.move(cx, cy); time.sleep(.5); app.key(0x56, True); time.sleep(.5); app.click(cx, cy); app.key(0x56, False); time.sleep(1.5)
-app.shot("21-clone-set"); print("clone source", json.dumps(app.run("tool.state").get("clone_source")))
 
-app.run("tool.paint"); time.sleep(1)
-app.move(W - 170, H * .8); time.sleep(.5)
-for i in range(70):
-    app.wheel(-40); time.sleep(.45); app.shot(f"30-scroll-{i:02}", (W - 420, int(H * .3), W, H))
-app.close()
+def ball(app):
+    x, y, w, h = app.call("ui.inspect")["viewport"]
+    return x + w / 2, y + h / 2
+
+
+def strokes(app):
+    cx, cy = ball(app)
+    # ms is above a software-rendered frame, so each step is a frame of its own, as on a real graphics card
+    for name, steps, ms, hold in [("1-step", 1, 400, .5), ("4-steps", 4, 400, .5), ("40-steps", 40, 120, .5), ("burst", 4, 5, .02)]:
+        app.drag((cx - 80, cy), (cx + 80, cy), steps, ms, hold); time.sleep(3)
+        app.move(5, 500); time.sleep(25)
+        app.shot(f"stroke-{name}"); print(name, json.dumps(app.call("session.inspect").get("history")), flush=True)
+        app.call("command.run", {"id": "edit.undo", "params": {}}); time.sleep(12)
+
+
+def clone(app):
+    cx, cy = ball(app)
+    app.run("tool.clone"); time.sleep(4); app.shot("clone-none")
+    app.move(cx, cy); time.sleep(1); app.key(0x56, True); time.sleep(1); app.click(cx, cy); time.sleep(1); app.key(0x56, False); time.sleep(4)
+    app.shot("clone-set"); print("clone source", json.dumps(app.run("tool.state").get("clone_source")), flush=True)
+
+
+def scroll(app):
+    W, H = app.shot().size
+    app.move(W - 170, H * .85); time.sleep(1)
+    for i in range(44):
+        app.wheel(-40); time.sleep(1.2); app.shot(f"scroll-{i:02}", (W - 420, int(H * .4), W, H))
+
+
+def alpha(app):
+    W, H = app.shot().size
+    tag = f"alpha-{W}x{H}"
+    if BEFORE:
+        # The tab row sits right above the stroke preview: found by its place in the first run
+        tab = (1469 + W - 1600, 525 + (H - 1000) * .49)
+    else:
+        r = app.call("ui.find", {"name": "Alpha", "role": "tab"}) if False else None
+        tab = (1360 + W - 1600, 529 + (H - 1000) * .49)
+    app.shot(f"{tag}-0"); app.click(*tab); time.sleep(3); app.shot(f"{tag}-1")
+    if not BEFORE:
+        try:
+            found = app.call("ui.find", {"name": "Alpha source"}); print("slot", json.dumps(found)[:400], flush=True)
+        except RuntimeError as e:
+            print("find", e, flush=True)
+    for k, dy in enumerate((200, 225, 250)):
+        app.click(W - 200, tab[1] + dy); time.sleep(3); app.shot(f"{tag}-2-{k}")
+        app.wheel(-120); time.sleep(2); app.shot(f"{tag}-3-{k}")
+        app.key(0x1B, True); app.key(0x1B, False); time.sleep(2)
+
+
+phase(clone, 1600, 1000)
+phase(strokes, 1600, 1000)
+phase(scroll, 1600, 1000)
+phase(alpha, 1600, 1000)
+phase(alpha, 1900, 1030)

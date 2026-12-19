@@ -44,7 +44,7 @@ class App:
 
     def resize(self, w, h):
         self.call("ui.resize", {"width": w, "height": h}); time.sleep(1.5)
-        U.SetWindowPos(self.hwnd, -1, 0, 0, 0, 0, 0x0001)
+        U.SetWindowPos(wintypes.HWND(self.hwnd), ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001)
         U.SetForegroundWindow(self.hwnd); time.sleep(1.5)
 
     def call(self, method, params=None):
@@ -81,11 +81,11 @@ class App:
     def wheel(self, delta):
         U.mouse_event(WHEEL, 0, 0, ctypes.c_uint(delta & 0xffffffff), 0)
 
-    def drag(self, a, b, steps, ms):
-        self.move(*a); time.sleep(.5); U.mouse_event(DOWN, 0, 0, 0, 0); time.sleep(.05)
+    def drag(self, a, b, steps, ms, hold=.05):
+        self.move(*a); time.sleep(.8); U.mouse_event(DOWN, 0, 0, 0, 0); time.sleep(hold)
         for i in range(1, steps + 1):
             self.move(a[0] + (b[0] - a[0]) * i / steps, a[1] + (b[1] - a[1]) * i / steps); time.sleep(ms / 1000)
-        time.sleep(.05); U.mouse_event(UP, 0, 0, 0, 0)
+        time.sleep(hold); U.mouse_event(UP, 0, 0, 0, 0)
 
     def key(self, vk, down):
         U.keybd_event(vk, U.MapVirtualKeyW(vk, 0), 0 if down else 2, 0)

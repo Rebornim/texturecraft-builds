@@ -62,7 +62,7 @@ def alpha(app):
     tag = f"alpha-{W}x{H}"
     if BEFORE:
         # The tab row sits right above the stroke preview: found by its place in the first run
-        tab = (1469 + W - 1600, 525 + (H - 1000) * .49)
+        tab = (1355 + W - 1600, 525 + (H - 1000) * .49)
     else:
         r = app.call("ui.find", {"name": "Alpha", "role": "tab"}) if False else None
         tab = (1360 + W - 1600, 529 + (H - 1000) * .49)
@@ -81,8 +81,19 @@ def alpha(app):
         app.key(0x1B, True); app.key(0x1B, False); time.sleep(2)
 
 
-phase(clone, 1600, 1000)
-phase(strokes, 1600, 1000)
-phase(scroll, 1600, 1000)
+def start(app):
+    app.shot(f"start-{MODE}")
+
+
+import winreg
+KEY = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+for MODE in ("as-is", "light", "dark"):
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY) as k:
+        if MODE == "as-is":
+            try: print("AppsUseLightTheme", winreg.QueryValueEx(k, "AppsUseLightTheme"), flush=True)
+            except OSError as e: print("AppsUseLightTheme", e, flush=True)
+        else:
+            winreg.SetValueEx(k, "AppsUseLightTheme", 0, winreg.REG_DWORD, int(MODE == "light"))
+    if MODE != "as-is": phase(start, 1600, 1000)
 phase(alpha, 1600, 1000)
 phase(alpha, 1900, 1030)

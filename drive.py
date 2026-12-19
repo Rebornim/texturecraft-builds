@@ -72,7 +72,7 @@ def alpha(app):
             found = app.call("ui.find", {"name": "Alpha source"}); print("slot", json.dumps(found)[:400], flush=True)
         except RuntimeError as e:
             print("find", e, flush=True)
-    spots = [(W - 200, tab[1] + dy) for dy in (155, 180, 205)]
+    spots = [(W - 200, tab[1] + dy) for dy in (193,)]
     if not BEFORE:
         x, y, w, h = found["rect"]; spots = [(x + w / 2, y + h / 2)]
     for k, at in enumerate(spots):
@@ -81,19 +81,5 @@ def alpha(app):
         app.key(0x1B, True); app.key(0x1B, False); time.sleep(2)
 
 
-def start(app):
-    app.shot(f"start-{MODE}")
-
-
-import winreg
-KEY = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
-for MODE in ("as-is", "light", "dark"):
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, KEY) as k:
-        if MODE == "as-is":
-            try: print("AppsUseLightTheme", winreg.QueryValueEx(k, "AppsUseLightTheme"), flush=True)
-            except OSError as e: print("AppsUseLightTheme", e, flush=True)
-        else:
-            winreg.SetValueEx(k, "AppsUseLightTheme", 0, winreg.REG_DWORD, int(MODE == "light"))
-    if MODE != "as-is": phase(start, 1600, 1000)
 phase(alpha, 1600, 1000)
 phase(alpha, 1900, 1030)

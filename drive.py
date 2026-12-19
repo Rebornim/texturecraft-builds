@@ -13,6 +13,8 @@ PROJECT = os.path.abspath("small.tcraft")
 DATA = "app/texturecraft-test-data"
 marks = open("out/marks.txt", "w", encoding="utf8")
 spot = {}
+# Only the runs that have a project open, on the sample project, with the app busy for as long as it likes
+GPU = os.environ.get("N1_GPU_LAYERS") == "1"
 
 
 class Step:
@@ -21,7 +23,7 @@ class Step:
         known = set(glob.glob("app/texturecraft-test-log-*.txt")); time.sleep(1.2)
         self.app = App(exe, *SIZE, args=[PROJECT] if project else [], control=control)
         self.path = (set(glob.glob("app/texturecraft-test-log-*.txt")) - known).pop(); self.at = 0
-        self.mark("start"); self.settle(240 if project and not control else 60)
+        self.mark("start"); self.settle(90 if project and not control else 60)
 
     def settle(self, most=60):
         """Waits until the log stops growing and the app uses no processor time."""
@@ -77,7 +79,7 @@ def keep(key, found, pick=0):
 
 def scout():
     s = Step(project=False, control=True); app = s.app
-    app.run("project.new", mesh="material_ball", resolution=256, name="Small"); app.run("file.save", path=PROJECT); s.settle(); s.shot("scout")
+    app.run(*["project.sample"]) if GPU else app.run("project.new", mesh="material_ball", resolution=256, name="Small"); s.settle(); app.run("file.save", path=PROJECT); s.settle(); s.shot("scout")
     all_ = widgets(s); json.dump(all_, open("out/widgets.json", "w"), indent=0)
     def named(text, role=None, items=None): return [n for n in (items or widgets(s)) if n.get("label") == text and (role is None or n["role"] == role) and "rect" in n]
     keep("thumb", named("Thumbnail size", "Button", all_))
@@ -99,7 +101,7 @@ def scout():
 
 
 def tips():
-    for project, jump in ((False, False), (False, True), (True, True)):
+    for project, jump in ((True, False), (True, True)) if GPU else ((False, False), (False, True), (True, True)):
         tag = ("project-" if project else "empty-") + ("jump" if jump else "glide"); s = Step(project)
         s.go(spot["thumb"], jump); time.sleep(2.5); s.shot(f"tips-{tag}-thumb-tip"); s.away(f"tips-{tag}-thumb-hover-left", jump)
         for row in ("Large", "Medium"):
@@ -113,7 +115,7 @@ def tips():
 
 def cut():
     # A tooltip's first showing after a start is the one whose size is not known yet
-    for project, jump in ((False, True), (False, False), (False, True), (True, True)):
+    for project, jump in ((True, False), (True, True)) if GPU else ((False, True), (False, False), (False, True), (True, True)):
         tag = f"{'project' if project else 'empty'}-{'jump' if jump else 'glide'}"; s = Step(project)
         for name in [n for n in spot if n.startswith("rail" if not project else "restore")][:6]:
             if spot[name][1] > SIZE[1] - 40 * K: continue
@@ -123,7 +125,7 @@ def cut():
 
 
 def reset():
-    for project, quick in ((False, False), (False, True), (True, True)):
+    for project, quick in ((True, False), (True, True)) if GPU else ((False, False), (False, True), (True, True)):
         tag = ("project-" if project else "empty-") + ("quick" if quick else "calm"); s = Step(project)
         for turn, answer in enumerate(["Cancel", "Reset", "Reset", "Cancel", "Reset", "Reset", "Reset", "Reset"]):
             s.press(spot["assets x"], quick); time.sleep(1.5)
@@ -135,6 +137,27 @@ def reset():
         # A double click on the row: the second press comes while the question opens
         s.press(spot["Window"], True); time.sleep(1); s.press(spot["Reset UI"], True); time.sleep(.06); s.press(spot["Reset UI"], True); time.sleep(3)
         text = s.shot(f"reset-{tag}-double"); print("double", text.count("question opened"), "opened", text.count("RESET the"), "reset", flush=True); s.close()
+
+
+def busy():
+    """The same moves while layers composite: after each stroke, and while the project opens."""
+    w, h = SIZE
+    for jump in (False, True):
+        tag = "jump" if jump else "glide"; s = Step(True)
+        for i, name in enumerate(["thumb", "rendering", "baking", "restore0", "thumb", "rendering"]):
+            if name not in spot: continue
+            s.app.drag((w * .30, h * (.40 + .03 * i)), (w * .36, h * (.40 + .03 * i)), 8, 20, .05)
+            s.go(spot[name], jump); time.sleep(1.5); s.shot(f"busy-{tag}{i}-{name}-tip")
+            if name != "restore0": s.press(spot[name], jump); time.sleep(.2)
+            if name == "thumb": s.press(spot["Large" if i else "Medium"], jump)
+            s.away(f"busy-{tag}{i}-{name}-left", jump)
+            if name != "thumb": s.press(spot["edition"], jump); time.sleep(1); s.away(f"busy-{tag}{i}-{name}-back", jump)
+        for turn in range(4):
+            s.app.drag((w * .30, h * (.40 + .03 * turn)), (w * .36, h * (.40 + .03 * turn)), 8, 20, .05)
+            s.press(spot["Window"], jump); time.sleep(.3); s.press(spot["Reset UI"], jump); time.sleep(2.5); text = s.shot(f"busy-{tag}-reset{turn}-asked")
+            print("busy reset", tag, turn, "opened" if "question opened" in text else "NO QUESTION", "RESET" if "RESET the" in text else "", flush=True)
+            s.press(spot["Cancel"], jump); time.sleep(2.5); text = s.shot(f"busy-{tag}-reset{turn}-cancel"); print("after cancel", "RESET" if "RESET the" in text else "not reset", flush=True)
+        s.close()
 
 
 def find_not_now():
@@ -156,7 +179,7 @@ def recover():
         saved = "saved-data"
         if turn == 0: shutil.copytree(DATA, saved)
         else: shutil.rmtree(DATA, ignore_errors=True); shutil.copytree(saved, DATA)
-        s = STEP = Step(project=False, fresh=False); s.shot(f"recover{turn}-start")
+        s = STEP = Step(project=GPU, fresh=False); s.shot(f"recover{turn}-start")
         if turn == 0: find_not_now(); s.close(); continue
         if "behind" in kind:
             import subprocess

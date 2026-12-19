@@ -3,9 +3,11 @@ run-name: "${{ inputs.label }}"
 on:
   workflow_dispatch:
     inputs:
-      tag: {required: true, default: "test-windows-regressions-0"}
+      tag: {required: false, default: "test-windows-regressions-0"}
+      exe_run: {required: false, default: ""}
+      gpu: {required: false, default: "0"}
       scales: {required: true, default: '[100, 125, 150]'}
-      steps: {required: true, default: "tips cut reset recover"}
+      steps: {required: true, default: '["tips cut", "reset", "recover"]', description: "One machine per entry"}
       label: {required: false, default: "N1 windows drive"}
 permissions:
   contents: read
@@ -18,6 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         scale: ${{ fromJSON(inputs.scales) }}
+        steps: ${{ fromJSON(inputs.steps) }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
@@ -27,7 +30,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p app
-          gh release download ${{ inputs.tag }} -R Rebornim/texturecraft -p '*.exe' -O app/texturecraft.exe
+          if [ -n "${{ inputs.exe_run }}" ]; then
+            gh run download ${{ inputs.exe_run }} -R Rebornim/texturecraft-builds -n texturecraft-exe -D dl
+            mv "$(find dl -name '*.exe' | head -1)" app/texturecraft.exe
+          else
+            gh release download ${{ inputs.tag }} -R Rebornim/texturecraft -p '*.exe' -O app/texturecraft.exe
+          fi
           sha256sum app/texturecraft.exe
       - name: Screen size
         shell: pwsh
@@ -51,15 +59,17 @@ jobs:
           echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
       - name: Drive
         shell: bash
+        env:
+          N1_GPU_LAYERS: ${{ inputs.gpu }}
         run: |
           python -m pip install -q pillow numpy uiautomation
           mkdir -p out
           python scale.py ${{ matrix.scale }} 2>&1 | tee out/scale.log
-          python drive.py app/texturecraft.exe ${{ matrix.scale }} ${{ inputs.steps }} 2>&1 | tee out/drive.log
+          python drive.py app/texturecraft.exe ${{ matrix.scale }} ${{ matrix.steps }} 2>&1 | tee out/drive.log
           cp app/texturecraft-test-log-*.txt out/ || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: drive-${{ matrix.scale }}
+          name: drive-${{ matrix.scale }}-${{ strategy.job-index }}
           path: out/
           retention-days: 14

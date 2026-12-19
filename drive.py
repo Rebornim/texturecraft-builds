@@ -1,8 +1,7 @@
 import json, sys, time, traceback
-from tcdrive import App
+from tcdrive import App, U
 
-exe, build = sys.argv[1:3]
-BEFORE = build == "before"
+exe = sys.argv[1]
 
 
 def phase(fn, *size):
@@ -10,8 +9,6 @@ def phase(fn, *size):
     app = None
     try:
         app = App(exe, *size); time.sleep(25)
-        app.call("debug.frames"); time.sleep(4)
-        print("frames", json.dumps(app.call("debug.frames"))[:400], flush=True)
         fn(app)
     except (Exception, SystemExit):
         traceback.print_exc(); sys.stderr.flush()
@@ -19,67 +16,52 @@ def phase(fn, *size):
         if app: app.close()
 
 
-def ball(app):
-    x, y, w, h = app.call("ui.inspect")["viewport"]
+def spot(app, name, role=None):
+    found = app.call("ui.find", {"name": name, **({"role": role} if role else {})})
+    print(name, json.dumps(found)[:300], flush=True)
+    x, y, w, h = found["rect"]
     return x + w / 2, y + h / 2
 
 
-def view_shot(app, name):
-    import base64
-    try: open(f"out/{name}.png", "wb").write(base64.b64decode(app.call("viewport.screenshot", {"view": "3d"})["png"]))
-    except Exception as e: print("view shot", e, flush=True)
+def escape(app):
+    app.key(0x1B, True); app.key(0x1B, False)
 
 
-def strokes(app):
-    cx, cy = ball(app)
-    # ms is above a software-rendered frame, so each step is a frame of its own, as on a real graphics card
-    for name, steps, ms, hold in [("1-step", 1, 400, .5), ("4-steps", 4, 400, .5), ("40-steps", 40, 120, .5), ("burst", 4, 5, .02)]:
-        app.drag((cx - 80, cy), (cx + 80, cy), steps, ms, hold); time.sleep(3)
-        app.move(5, 500); time.sleep(25)
-        app.shot(f"stroke-{name}"); view_shot(app, f"view-{name}"); print(name, json.dumps(app.call("session.inspect").get("history")), flush=True)
-        print(app.under(cx, cy), flush=True)
-        try: app.run("edit.undo")
-        except RuntimeError as e: print(e)
-        time.sleep(12)
+def open_and_close(app, tag, at):
+    """Opens the popup at `at`, presses Escape with the mouse still and watches it go"""
+    app.move(*at); time.sleep(2); app.shot(f"{tag}-0-rest")
+    app.click(*at); time.sleep(3); app.shot(f"{tag}-1-open")
+    escape(app)
+    for wait in (.3, 1, 3):
+        time.sleep(wait); app.shot(f"{tag}-2-{wait}s-after-escape")
 
 
-def clone(app):
-    cx, cy = ball(app); print(app.under(cx, cy), flush=True)
-    app.run("tool.clone"); time.sleep(4); app.shot("clone-none")
-    app.move(cx, cy); time.sleep(1); app.key(0x56, True); time.sleep(1); app.click(cx, cy); time.sleep(1); app.key(0x56, False); time.sleep(4)
-    app.shot("clone-set"); print("clone source", json.dumps(app.run("tool.state").get("clone_source")), flush=True)
-
-
-def scroll(app):
-    W, H = app.shot().size
-    app.move(W - 170, H * .85); time.sleep(1)
-    for i in range(44):
-        app.wheel(-40); time.sleep(1.2); app.shot(f"scroll-{i:02}", (W - 420, int(H * .4), W, H))
+def menus(app):
+    for tag, name, role in [("effect", "Add effect", "button"), ("file", "File", None), ("viewmode", "View mode", None), ("camera", "View camera", None), ("shader", "Show or hide texture sets", "button")]:
+        try: open_and_close(app, tag, spot(app, name, role))
+        except RuntimeError as e: print(tag, e, flush=True)
+        time.sleep(2)
 
 
 def alpha(app):
+    app.click(*spot(app, "Alpha", "tab")); time.sleep(3)
+    open_and_close(app, "alpha", spot(app, "Alpha source"))
+
+
+def floated(app):
+    from PIL import ImageGrab
+    # Not on top any more, or it would cover the window that Layers gets
+    U.SetWindowPos(app.hwnd, -2, 0, 0, 0, 0, 0x0003)
     W, H = app.shot().size
-    tag = f"alpha-{W}x{H}"
-    if BEFORE:
-        # The tab row sits right above the stroke preview: found by its place in the first run
-        tab = (1355 + W - 1600, 525 + (H - 1000) * .49)
-    else:
-        r = app.call("ui.find", {"name": "Alpha", "role": "tab"}) if False else None
-        tab = (1360 + W - 1600, 529 + (H - 1000) * .49)
-    app.shot(f"{tag}-0"); app.click(*tab); time.sleep(3); app.shot(f"{tag}-1")
-    if not BEFORE:
-        try:
-            found = app.call("ui.find", {"name": "Alpha source"}); print("slot", json.dumps(found)[:400], flush=True)
-        except RuntimeError as e:
-            print("find", e, flush=True)
-    spots = [(W - 200, tab[1] + dy) for dy in (193,)]
-    if not BEFORE:
-        x, y, w, h = found["rect"]; spots = [(x + w / 2, y + h / 2)]
-    for k, at in enumerate(spots):
-        app.click(*at); time.sleep(3); app.shot(f"{tag}-2-{k}")
-        app.wheel(-120); time.sleep(2); app.shot(f"{tag}-3-{k}")
-        app.key(0x1B, True); app.key(0x1B, False); time.sleep(2)
+    app.drag(spot(app, "Layers", "tab"), (W * .45, H * .45), 12, 150, .5); time.sleep(8)
+    ImageGrab.grab().save("out/float-0.png")
+    at = spot(app, "Add effect", "button")
+    app.click(*at); time.sleep(3); ImageGrab.grab().save("out/float-1-open.png")
+    escape(app)
+    for wait in (.3, 1, 3):
+        time.sleep(wait); ImageGrab.grab().save(f"out/float-2-{wait}s-after-escape.png")
 
 
+phase(menus, 1600, 1000)
 phase(alpha, 1600, 1000)
-phase(alpha, 1900, 1030)
+phase(floated, 1600, 1000)

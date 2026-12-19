@@ -1,4 +1,5 @@
-import json, sys, time, traceback
+import ctypes, json, sys, time, traceback
+from ctypes import wintypes
 from tcdrive import App, U
 
 exe = sys.argv[1]
@@ -51,7 +52,7 @@ def alpha(app):
 def floated(app):
     from PIL import ImageGrab
     # Not on top any more, or it would cover the window that Layers gets
-    U.SetWindowPos(app.hwnd, -2, 0, 0, 0, 0, 0x0003)
+    U.SetWindowPos(wintypes.HWND(app.hwnd), ctypes.c_void_p(-2), 0, 0, 0, 0, 0x0003)
     W, H = app.shot().size
     app.drag(spot(app, "Layers", "tab"), (W * .45, H * .45), 12, 150, .5); time.sleep(8)
     ImageGrab.grab().save("out/float-0.png")

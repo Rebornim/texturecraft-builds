@@ -10,25 +10,24 @@ WHEEL, DOWN, UP, MOVE = 0x0800, 0x0002, 0x0004, 0x8001
 
 
 class App:
-    def __init__(self, exe, w=1600, h=1000):
+    def __init__(self, exe, w=1600, h=1000, args=(), control=True):
         env = dict(os.environ, TEXTURECRAFT_CONTROL_TOKEN=TOKEN)
         self.log = open("out/app.log", "ab")
-        self.proc = subprocess.Popen([exe, "--control", str(PORT)], env=env, stdout=self.log, stderr=self.log)
+        self.proc = subprocess.Popen([exe, *args, *(["--control", str(PORT)] if control else [])], env=env, stdout=self.log, stderr=self.log)
         for _ in range(120):
             time.sleep(1)
             if self.proc.poll() is not None:
                 raise SystemExit(f"app exited {self.proc.returncode}")
             try:
-                if self.call("ping") == "pong":
-                    break
-            except OSError:
-                pass
+                if (self.call("ping") == "pong") if control else self.window(): break
+            except (OSError, ValueError): pass
         else:
-            raise SystemExit("no control port")
+            raise SystemExit("no window")
         time.sleep(5)
         self.hwnd = self.window()
-        U.SetWindowPos(wintypes.HWND(self.hwnd), ctypes.c_void_p(0), 0, 0, 0, 0, 0x0001)
-        if w: self.resize(w, h)
+        # Physical pixels, the same way with and without the control port
+        U.SetWindowPos(wintypes.HWND(self.hwnd), ctypes.c_void_p(0), 0, 0, w, h, 0); time.sleep(1.5)
+        U.SetForegroundWindow(wintypes.HWND(self.hwnd)); time.sleep(1.5)
 
     def window(self):
         found = []

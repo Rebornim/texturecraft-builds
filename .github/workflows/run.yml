@@ -52,7 +52,7 @@ jobs:
       - name: Drive
         shell: bash
         run: |
-          python -m pip install -q pillow numpy
+          python -m pip install -q pillow numpy uiautomation
           mkdir -p out
           python scale.py ${{ matrix.scale }} 2>&1 | tee out/scale.log
           python drive.py app/texturecraft.exe ${{ matrix.scale }} ${{ inputs.steps }} 2>&1 | tee out/drive.log

@@ -1,162 +1,175 @@
-"""The four steps of TEST.txt with the real mouse. The app's log is cut at each mark, so every line belongs to a step.
+"""The four steps of TEST.txt with the real mouse, in an app started the way a person starts it (no control port).
 
-While a step waits for something to leave the screen nothing is sent to the app: a request would wake it."""
-import ctypes, glob, json, os, sys, time, traceback
+A scout run with the control port first writes down where the buttons are; its window has the same size. The app's log is
+cut at each mark, so every line belongs to a step. Nothing but the mouse and the keyboard reaches the app."""
+import ctypes, glob, json, os, shutil, sys, time, traceback
 from ctypes import wintypes
 from tcdrive import App, U
 
 exe, scale, steps = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
+K = scale / 100
+SIZE = (1600, 960) if scale == 100 else (1800, 1000)
+PROJECT = os.path.abspath("small.tcraft")
+DATA = "app/texturecraft-test-data"
 marks = open("out/marks.txt", "w", encoding="utf8")
+spot = {}
 
 
 class Step:
-    def __init__(self, *size):
-        known = set(glob.glob("app/texturecraft-test-log-*.txt"))
-        self.app = App(exe, *size)
-        self.path = (set(glob.glob("app/texturecraft-test-log-*.txt")) - known).pop()
-        self.at = 0
-        self.mark("start")
+    def __init__(self, project=True, control=False, fresh=True):
+        if fresh: shutil.rmtree(DATA, ignore_errors=True)
+        known = set(glob.glob("app/texturecraft-test-log-*.txt")); time.sleep(1.2)
+        self.app = App(exe, *SIZE, args=[PROJECT] if project else [], control=control)
+        self.path = (set(glob.glob("app/texturecraft-test-log-*.txt")) - known).pop(); self.at = 0
+        self.mark("start"); self.settle()
+
+    def settle(self, most=60):
+        """Waits until the log stops growing and the app uses no processor time."""
+        h = ctypes.c_void_p(int(self.app.proc._handle)); last = None
+        def used():
+            t = [wintypes.FILETIME() for _ in range(4)]; ctypes.windll.kernel32.GetProcessTimes(h, *[ctypes.byref(x) for x in t])
+            return sum((x.dwHighDateTime << 32 | x.dwLowDateTime) for x in t[2:]) / 1e7
+        for i in range(most // 2):
+            before = used(); time.sleep(2); last = used() - before
+            if i > 2 and last < .15: break
+        print(f"settled after {i * 2} s, {last:.2f} s of processor in the last 2 s", flush=True)
 
     def mark(self, name):
-        with open(self.path, "rb") as f:
-            f.seek(self.at); text = f.read()
-        self.at += len(text)
-        marks.write(text.decode("utf8", "replace") + f"\n######## {name} ({os.path.basename(self.path)})\n"); marks.flush()
-        print("mark", name, flush=True)
+        with open(self.path, "rb") as f: f.seek(self.at); text = f.read()
+        self.at += len(text); text = text.decode("utf8", "replace")
+        marks.write(text + f"\n######## {name} ({os.path.basename(self.path)})\n"); marks.flush()
+        return text
 
     def shot(self, name):
-        self.app.shot(f"s{scale}-{name}"); self.mark(f"shot {name}")
-
-    def ppp(self): return U.GetDpiForWindow(wintypes.HWND(self.app.hwnd)) / 96
-
-    def nodes(self, query):
-        r = self.app.call("ui.inspect", {"query": query, "limit": 60})
-        return r.get("widgets") or []
-
-    def all(self, name, role=None):
-        out = []
-        for index in range(20):
-            p = {"name": name, "index": index}
-            if role: p["role"] = role
-            try: out.append(self.app.call("ui.find", p))
-            except RuntimeError as e:
-                if not out: print("find", name, e, flush=True)
-                break
-        return out
-
-    def middle(self, name, role=None, index=0):
-        found = self.all(name, role)
-        if not found: raise RuntimeError(f"not on screen: {name}")
-        r = found[index]["rect"]; k = self.ppp()
-        if isinstance(r, dict): r = [r[c] for c in ("x", "y", "w", "h")]
-        print(name, role, len(found), json.dumps(found[index])[:300], flush=True)
-        return (r[0] + r[2] / 2) * k, (r[1] + r[3] / 2) * k
+        self.app.shot(f"s{scale}-{name}"); return self.mark(f"shot {name}")
 
     def glide(self, x, y, steps=12):
-        """Moves as a hand does, through points on the way."""
         p = wintypes.POINT(); U.GetCursorPos(ctypes.byref(p)); U.ScreenToClient(wintypes.HWND(self.app.hwnd), ctypes.byref(p))
         for i in range(1, steps + 1):
-            self.app.move(p.x + (x - p.x) * i / steps, p.y + (y - p.y) * i / steps); time.sleep(.03)
+            self.app.move(p.x + (x - p.x) * i / steps, p.y + (y - p.y) * i / steps); time.sleep(.02)
+
+    def go(self, at, jump=False): self.app.move(*at) if jump else self.glide(*at)
 
     def press(self, at, quick=False):
-        if quick:
-            self.app.move(*at); U.mouse_event(2, 0, 0, 0, 0); time.sleep(.03); U.mouse_event(4, 0, 0, 0, 0)
-        else:
-            self.glide(*at); time.sleep(.4); U.mouse_event(2, 0, 0, 0, 0); time.sleep(.08); U.mouse_event(4, 0, 0, 0, 0)
+        """`quick`: the mouse jumps there and clicks at once, as an automated tester's does."""
+        self.go(at, quick); time.sleep(.05 if quick else .35)
+        U.mouse_event(2, 0, 0, 0, 0); time.sleep(.04 if quick else .08); U.mouse_event(4, 0, 0, 0, 0)
 
-    def size(self):
-        r = wintypes.RECT(); U.GetClientRect(wintypes.HWND(self.app.hwnd), ctypes.byref(r)); return r.right, r.bottom
+    def key(self, vk): self.app.key(vk, True); time.sleep(.05); self.app.key(vk, False)
 
-    def rest(self, name):
-        """The mouse in the middle of the view, still for 5 s."""
-        w, h = self.size(); self.glide(w * .45, h * .4)
-        for wait in (.3, 1.2, 3.5):
-            time.sleep(wait); self.shot(f"{name}-after-{wait}")
+    def away(self, name, jump):
+        w, h = SIZE; self.go((w * .42, h * .86), jump)
+        time.sleep(5); return self.shot(name)
 
-    def project(self):
-        self.app.run("project.sample"); time.sleep(25); self.shot("project")
+    def close(self): self.mark("end"); self.app.close()
 
 
-def tips(s):
-    s.project()
-    for turn in range(2):
-        at = s.middle("Thumbnail size", "button"); s.mark("thumb hover"); s.glide(*at); time.sleep(2); s.shot(f"tips-thumb{turn}-tip")
-        s.press(at); time.sleep(1.5); s.shot(f"tips-thumb{turn}-menu")
-        row = s.middle(["List", "Large"][turn] if s.all(["List", "Large"][turn]) else "Small", None, -1); s.press(row); s.rest(f"tips-thumb{turn}")
-    at = s.middle("Thumbnail size", "button"); s.glide(*at); time.sleep(2); s.rest("tips-thumb-only-hover")
-    s.press(at); time.sleep(1); s.rest("tips-thumb-menu-left-open"); s.app.key(0x1B, True); s.app.key(0x1B, False); time.sleep(1)
-    print("modes", json.dumps(s.nodes("Switch to"))[:1500], flush=True)
-    for turn in range(2):
-        for name in ("Switch to rendering mode", "Switch to baking mode", "Switch to edition mode"):
-            hit = [n for n in s.nodes(name) if "rect" in n]
-            if not hit: print("no", name); continue
-            full = hit[0].get("label") or hit[0].get("name")
-            at = s.middle(full); s.mark(f"mode {name}"); s.glide(*at); time.sleep(2); short = name.split()[2]; s.shot(f"tips-{short}{turn}-tip")
-            s.press(at, quick=turn == 1); time.sleep(.3); s.rest(f"tips-{short}{turn}")
+def widgets(s, query=None):
+    p = {"limit": 500}
+    if query: p["query"] = query
+    return s.app.call("ui.inspect", p)["widgets"]["widgets"] if isinstance(s.app.call("ui.inspect", p)["widgets"], dict) else s.app.call("ui.inspect", p)["widgets"]
 
 
-def cut(s):
-    s.project(); s.app.run("tool.brush", size=40); time.sleep(3)
-    hwnd = wintypes.HWND(s.app.hwnd)
-    def hover(name):
-        s.glide(*[v * .4 for v in s.size()]); time.sleep(1)
-        at = s.middle("Restore defaults", "button"); s.glide(*at); time.sleep(2.5); s.shot(f"cut-{name}")
-        s.glide(*[v * .4 for v in s.size()]); time.sleep(1)
-    hover("start")
-    U.ShowWindow(hwnd, 3); time.sleep(4); hover("maximized")
-    U.ShowWindow(hwnd, 9); time.sleep(2)
-    for name, x, y, w, h in [("small", 60, 40, 1250, 800), ("right-edge", 1920 - 1250, 40, 1250, 800), ("past-the-edge", 1920 - 1230, 40, 1250, 800)]:
-        U.SetWindowPos(hwnd, ctypes.c_void_p(0), x, y, w, h, 0); time.sleep(3); hover(name)
+def keep(key, found, pick=0):
+    if not found: print("SCOUT: not found", key, flush=True); return
+    x0, y0, x1, y1 = found[pick]["rect"]; spot[key] = ((x0 + x1) / 2 * K, (y0 + y1) / 2 * K)
 
 
-def reset(s):
-    s.project()
-    for turn, (answer, quick) in enumerate([("Cancel", False), ("Reset", False), ("Reset", False), ("Cancel", True), ("Reset", True), ("Reset", True)]):
-        for dock in ("Assets",):
-            closer = [n for n in s.nodes("Close") if dock in json.dumps(n)]
-            print("closers", json.dumps(closer)[:500], flush=True)
-            if closer:
-                s.press(s.middle(closer[0].get("label") or closer[0].get("name"))); time.sleep(1.5)
-        menu = s.middle("Window", None, 0); s.mark(f"reset {turn} {answer} quick={quick}"); s.press(menu, quick); time.sleep(.15 if quick else 1.5)
-        row = None
-        for name in ("Reset UI",):
-            row = s.middle(name)
-        if not quick: s.shot(f"reset{turn}-menu")
-        s.press(row, quick); time.sleep(2); s.shot(f"reset{turn}-question")
-        if s.all(answer, "button"):
-            s.press(s.middle(answer, "button", -1), quick); time.sleep(2); s.shot(f"reset{turn}-after-{answer}")
-        else: print("NO QUESTION", turn, flush=True); s.mark("NO QUESTION")
+def scout():
+    s = Step(project=False, control=True); app = s.app
+    app.run("project.new", mesh="material_ball", resolution=256, name="Small"); app.run("file.save", path=PROJECT); s.settle(); s.shot("scout")
+    all_ = widgets(s); json.dump(all_, open("out/widgets.json", "w"), indent=0)
+    def named(text, role=None, items=None): return [n for n in (items or widgets(s)) if n.get("label") == text and (role is None or n["role"] == role) and "rect" in n]
+    keep("thumb", named("Thumbnail size", "Button", all_))
+    for mode in ("rendering", "baking", "edition"): keep(mode, [n for n in all_ if (n.get("label") or "").startswith(f"Switch to {mode}")])
+    for i, n in enumerate(named("Restore defaults", "Button", all_)): keep(f"restore{i}", [n])
+    keep("assets x", [n for n in all_ if "Assets" in (n.get("label") or "") and "lose" in (n.get("label") or "")])
+    for menu in ("Window", "Edit"): keep(menu, [n for n in named(menu, None, all_) if n["role"] not in ("Group", "Window") and n["rect"][1] < 30])
+    print(json.dumps(spot), flush=True)
+    s.press(spot["thumb"]); time.sleep(2); rows = widgets(s)
+    for row in ("Small", "Medium", "Large", "List"): keep(row, [n for n in named(row, None, rows) if "Menu" in n["role"]])
+    s.key(0x1B); time.sleep(1.5)
+    s.press(spot["Window"]); time.sleep(2); s.shot("scout-window-menu"); keep("Reset UI", [n for n in widgets(s) if (n.get("label") or "").startswith("Reset UI")])
+    s.press(spot["Reset UI"]); time.sleep(2); s.shot("scout-question"); items = widgets(s)
+    keep("Reset", named("Reset", "Button", items), -1); keep("Cancel", named("Cancel", "Button", items), -1)
+    json.dump(items, open("out/widgets-question.json", "w"), indent=0)
+    s.key(0x1B); time.sleep(1); s.close(); print(json.dumps(spot), flush=True)
 
 
-def recover(s):
-    s.project()
-    for turn, (open_menu, quick) in enumerate([(True, False), (True, True), (False, False), (False, True)]):
-        w, h = s.size()
-        for dy in (0, 30, 60): s.app.drag((w * .40, h * .42 + dy), (w * .47, h * .42 + dy), 5, 150, .3); time.sleep(1)
-        time.sleep(45); s.shot(f"recover{turn}-painted"); s.app.close()
-        s = Step(); time.sleep(8); s.shot(f"recover{turn}-started")
-        not_now = s.middle("Not now", "button"); edit = s.middle("Edit", None, 0)
-        s.mark(f"recover {turn} menu={open_menu} quick={quick}")
-        if open_menu: s.press(edit, quick); time.sleep(.2 if quick else 1.5); s.shot(f"recover{turn}-menu")
+def tips():
+    for jump in (False, True):
+        tag = "jump" if jump else "glide"; s = Step()
+        s.go(spot["thumb"], jump); time.sleep(2.5); s.shot(f"tips-{tag}-thumb-tip"); s.away(f"tips-{tag}-thumb-hover-left", jump)
+        for row in ("Large", "Medium"):
+            s.press(spot["thumb"], jump); time.sleep(1.5); s.shot(f"tips-{tag}-{row}-menu"); s.press(spot[row], jump); time.sleep(.3); s.away(f"tips-{tag}-{row}-left", jump)
+        s.press(spot["thumb"], jump); time.sleep(1); s.away(f"tips-{tag}-menu-open", jump); s.press((SIZE[0] * .42, SIZE[1] * .9), jump); time.sleep(5); s.shot(f"tips-{tag}-menu-dismissed")
+        for mode in ("rendering", "edition", "baking", "edition"):
+            s.go(spot[mode], jump); time.sleep(2.5); s.shot(f"tips-{tag}-{mode}-tip"); s.press(spot[mode], jump); time.sleep(.3); s.away(f"tips-{tag}-{mode}-left", jump)
+            # Without resting first: the tooltip has no time to show before the click
+            s.press(spot[mode], jump); time.sleep(1.5); s.away(f"tips-{tag}-{mode}-again-left", jump)
+        s.close()
+
+
+def cut():
+    # A tooltip's first showing after a start is the one whose size is not known yet
+    for start in range(6):
+        jump = start % 2 == 1; s = Step()
+        for i in range(8):
+            if f"restore{i}" not in spot or spot[f"restore{i}"][1] > SIZE[1] - 40 * K: continue
+            s.go((SIZE[0] * .42, SIZE[1] * .86), jump); time.sleep(1.5)
+            s.go(spot[f"restore{i}"], jump); time.sleep(3); s.shot(f"cut-{start}-{i}-first")
+        s.close()
+
+
+def reset():
+    for quick in (False, True):
+        tag = "quick" if quick else "calm"; s = Step(); w, h = SIZE
+        for turn, answer in enumerate(["Cancel", "Reset", "Reset", "Cancel", "Reset", "Reset", "Reset", "Reset"]):
+            s.press(spot["assets x"], quick); time.sleep(1.5)
+            s.press(spot["Window"], quick); time.sleep([1.2, .6, .25, .12][turn % 4] if quick else 1.2)
+            s.press(spot["Reset UI"], quick); time.sleep(2.5); text = s.shot(f"reset-{tag}{turn}-asked")
+            print(tag, turn, "opened" if "question opened" in text else "NO QUESTION", "RESET" if "RESET the" in text else "", flush=True)
+            s.press(spot[answer], quick); time.sleep(2.5); text = s.shot(f"reset-{tag}{turn}-{answer}")
+            print(tag, turn, answer, "RESET" if "RESET the" in text else "not reset", flush=True)
+        # A double click on the row: the second press comes while the question opens
+        s.press(spot["Window"], True); time.sleep(1); s.press(spot["Reset UI"], True); time.sleep(.06); s.press(spot["Reset UI"], True); time.sleep(3)
+        print("double", s.shot(f"reset-{tag}-double").count("RESET the"), flush=True); s.close()
+
+
+def find_not_now():
+    import uiautomation as auto
+    auto.SetGlobalSearchTimeout(20)
+    b = auto.ControlFromHandle(STEP.app.hwnd).ButtonControl(Name="Not now"); r = b.BoundingRectangle
+    x, y = STEP.app.to_screen(0, 0); spot["Not now"] = ((r.left + r.right) / 2 - x, (r.top + r.bottom) / 2 - y); print("Not now", spot["Not now"], flush=True)
+
+
+def recover():
+    global STEP
+    s = Step(); w, h = SIZE
+    for dy in (0, 30, 60): s.app.drag((w * .30, h * .42 + dy), (w * .36, h * .42 + dy), 5, 150, .3); time.sleep(1)
+    time.sleep(45); s.shot("recover-painted"); s.close()
+    print("data", [(p, os.path.getsize(p)) for p in glob.glob(DATA + "/**/*", recursive=True) if os.path.isfile(p)], flush=True)
+    for turn, (menu, quick) in enumerate([(None, None), (True, True), (True, False), (False, True), (False, False), (True, True)]):
+        # Each end is a killed app, so the next start offers the same copy again
+        saved = "saved-data"
+        if turn == 0: shutil.copytree(DATA, saved)
+        else: shutil.rmtree(DATA, ignore_errors=True); shutil.copytree(saved, DATA)
+        s = STEP = Step(project=False, fresh=False); s.shot(f"recover{turn}-start")
+        if turn == 0: find_not_now(); s.close(); continue
+        if menu: s.press(spot["Edit"], quick); time.sleep(1.5); s.shot(f"recover{turn}-menu")
         for click in (1, 2, 3):
-            s.press(not_now, quick); time.sleep(2.5); s.shot(f"recover{turn}-click{click}")
-            still = bool(s.all("Not now", "button")); s.mark(f"recover {turn} click {click}: {'STILL OPEN' if still else 'closed'}")
-            if not still: break
-        s.project()
-    return s
+            s.press(spot["Not now"], quick); time.sleep(3); text = s.shot(f"recover{turn}-click{click}")
+            print("recover", turn, "menu" if menu else "no menu", "quick" if quick else "calm", "click", click, "CLOSED" if "recover dialog:" in text else "still open", flush=True)
+            if "recover dialog:" in text: break
+        s.close()
 
 
-for name in steps:
-    print("==", name, flush=True); s = None
-    try:
-        # Full data from a former step would open its Recover prompt here
-        import shutil; shutil.rmtree("app/texturecraft-test-data", ignore_errors=True)
-        s = Step(*((1600, 960) if scale == 100 else (1280, 720) if scale == 150 else (1500, 800))); time.sleep(10); s.shot(f"{name}-begin")
-        s = globals()[name](s) or s
+STEP = None
+for step in [scout] + [globals()[name] for name in steps]:
+    print("==", step.__name__, flush=True)
+    try: step()
     except (Exception, SystemExit):
         traceback.print_exc(); sys.stderr.flush()
-        try: s.shot(f"{name}-FAILED")
-        except Exception: pass
-    finally:
-        try: s.mark("end"); s.app.close()
-        except Exception: traceback.print_exc()
+        from PIL import ImageGrab
+        ImageGrab.grab().convert("RGB").save(f"out/s{scale}-{step.__name__}-FAILED.png")
+    os.system("taskkill /f /im texturecraft.exe >nul 2>&1"); time.sleep(2)

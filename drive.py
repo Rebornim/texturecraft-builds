@@ -21,7 +21,7 @@ class Step:
         known = set(glob.glob("app/texturecraft-test-log-*.txt")); time.sleep(1.2)
         self.app = App(exe, *SIZE, args=[PROJECT] if project else [], control=control)
         self.path = (set(glob.glob("app/texturecraft-test-log-*.txt")) - known).pop(); self.at = 0
-        self.mark("start"); self.settle()
+        self.mark("start"); self.settle(240 if project and not control else 60)
 
     def settle(self, most=60):
         """Waits until the log stops growing and the app uses no processor time."""
@@ -84,46 +84,47 @@ def scout():
     for mode in ("rendering", "baking", "edition"): keep(mode, [n for n in all_ if (n.get("label") or "").startswith(f"Switch to {mode}")])
     for i, n in enumerate(named("Restore defaults", "Button", all_)): keep(f"restore{i}", [n])
     keep("assets x", [n for n in all_ if "Assets" in (n.get("label") or "") and "lose" in (n.get("label") or "")])
+    rail = sorted((n for n in widgets(s, None) + widgets(s, "Display") + widgets(s, "Export") + widgets(s, "History") if n["role"] == "Button" and "rect" in n and n["rect"][0] * K > SIZE[0] - 45 * K and n["rect"][1] > 40), key=lambda n: n["rect"][1])
+    seen = []
+    for n in rail:
+        if n["rect"] not in seen: seen.append(n["rect"]); keep(f"rail{len(seen) - 1}", [n]); print("rail", n.get("label"), flush=True)
     for menu in ("Window", "Edit"): keep(menu, [n for n in named(menu, None, all_) if n["role"] not in ("Group", "Window") and n["rect"][1] < 30])
     print(json.dumps(spot), flush=True)
-    s.press(spot["thumb"]); time.sleep(2); rows = widgets(s)
-    for row in ("Small", "Medium", "Large", "List"): keep(row, [n for n in named(row, None, rows) if "Menu" in n["role"]])
+    s.press(spot["thumb"]); time.sleep(2)
+    for row in ("Small", "Medium", "Large", "List"): keep(row, [n for n in widgets(s, row) if n.get("label") == row and "Menu" in n["role"]])
     s.key(0x1B); time.sleep(1.5)
-    s.press(spot["Window"]); time.sleep(2); s.shot("scout-window-menu"); keep("Reset UI", [n for n in widgets(s) if (n.get("label") or "").startswith("Reset UI")])
-    s.press(spot["Reset UI"]); time.sleep(2); s.shot("scout-question"); items = widgets(s)
-    keep("Reset", named("Reset", "Button", items), -1); keep("Cancel", named("Cancel", "Button", items), -1)
-    json.dump(items, open("out/widgets-question.json", "w"), indent=0)
+    s.press(spot["Window"]); time.sleep(2); s.shot("scout-window-menu"); keep("Reset UI", [n for n in widgets(s, "Reset UI") if (n.get("label") or "").startswith("Reset UI") and n["role"] != "Menu"])
+    s.press(spot["Reset UI"]); time.sleep(2); s.shot("scout-question"); keep("Reset", named("Reset", "Button", widgets(s, "Reset")), -1); keep("Cancel", named("Cancel", "Button", widgets(s, "Cancel")), -1)
     s.key(0x1B); time.sleep(1); s.close(); print(json.dumps(spot), flush=True)
 
 
 def tips():
-    for jump in (False, True):
-        tag = "jump" if jump else "glide"; s = Step()
+    for project, jump in ((False, False), (False, True), (True, True)):
+        tag = ("project-" if project else "empty-") + ("jump" if jump else "glide"); s = Step(project)
         s.go(spot["thumb"], jump); time.sleep(2.5); s.shot(f"tips-{tag}-thumb-tip"); s.away(f"tips-{tag}-thumb-hover-left", jump)
         for row in ("Large", "Medium"):
             s.press(spot["thumb"], jump); time.sleep(1.5); s.shot(f"tips-{tag}-{row}-menu"); s.press(spot[row], jump); time.sleep(.3); s.away(f"tips-{tag}-{row}-left", jump)
-        s.press(spot["thumb"], jump); time.sleep(1); s.away(f"tips-{tag}-menu-open", jump); s.press((SIZE[0] * .42, SIZE[1] * .9), jump); time.sleep(5); s.shot(f"tips-{tag}-menu-dismissed")
         for mode in ("rendering", "edition", "baking", "edition"):
             s.go(spot[mode], jump); time.sleep(2.5); s.shot(f"tips-{tag}-{mode}-tip"); s.press(spot[mode], jump); time.sleep(.3); s.away(f"tips-{tag}-{mode}-left", jump)
-            # Without resting first: the tooltip has no time to show before the click
-            s.press(spot[mode], jump); time.sleep(1.5); s.away(f"tips-{tag}-{mode}-again-left", jump)
+            # The mouse stays on the button after the click, so the tooltip may come back, then leaves
+            s.press(spot[mode], jump); time.sleep(2); s.shot(f"tips-{tag}-{mode}-stayed"); s.away(f"tips-{tag}-{mode}-stayed-left", jump)
         s.close()
 
 
 def cut():
     # A tooltip's first showing after a start is the one whose size is not known yet
-    for start in range(6):
-        jump = start % 2 == 1; s = Step()
-        for i in range(8):
-            if f"restore{i}" not in spot or spot[f"restore{i}"][1] > SIZE[1] - 40 * K: continue
+    for project, jump in ((False, True), (False, False), (False, True), (True, True)):
+        tag = f"{'project' if project else 'empty'}-{'jump' if jump else 'glide'}"; s = Step(project)
+        for name in [n for n in spot if n.startswith("rail" if not project else "restore")][:6]:
+            if spot[name][1] > SIZE[1] - 40 * K: continue
             s.go((SIZE[0] * .42, SIZE[1] * .86), jump); time.sleep(1.5)
-            s.go(spot[f"restore{i}"], jump); time.sleep(3); s.shot(f"cut-{start}-{i}-first")
+            s.go(spot[name], jump); time.sleep(3); s.shot(f"cut-{tag}-{name}")
         s.close()
 
 
 def reset():
-    for quick in (False, True):
-        tag = "quick" if quick else "calm"; s = Step(); w, h = SIZE
+    for project, quick in ((False, False), (False, True), (True, True)):
+        tag = ("project-" if project else "empty-") + ("quick" if quick else "calm"); s = Step(project)
         for turn, answer in enumerate(["Cancel", "Reset", "Reset", "Cancel", "Reset", "Reset", "Reset", "Reset"]):
             s.press(spot["assets x"], quick); time.sleep(1.5)
             s.press(spot["Window"], quick); time.sleep([1.2, .6, .25, .12][turn % 4] if quick else 1.2)
@@ -133,7 +134,7 @@ def reset():
             print(tag, turn, answer, "RESET" if "RESET the" in text else "not reset", flush=True)
         # A double click on the row: the second press comes while the question opens
         s.press(spot["Window"], True); time.sleep(1); s.press(spot["Reset UI"], True); time.sleep(.06); s.press(spot["Reset UI"], True); time.sleep(3)
-        print("double", s.shot(f"reset-{tag}-double").count("RESET the"), flush=True); s.close()
+        text = s.shot(f"reset-{tag}-double"); print("double", text.count("question opened"), "opened", text.count("RESET the"), "reset", flush=True); s.close()
 
 
 def find_not_now():
@@ -149,18 +150,25 @@ def recover():
     for dy in (0, 30, 60): s.app.drag((w * .30, h * .42 + dy), (w * .36, h * .42 + dy), 5, 150, .3); time.sleep(1)
     time.sleep(45); s.shot("recover-painted"); s.close()
     print("data", [(p, os.path.getsize(p)) for p in glob.glob(DATA + "/**/*", recursive=True) if os.path.isfile(p)], flush=True)
-    for turn, (menu, quick) in enumerate([(None, None), (True, True), (True, False), (False, True), (False, False), (True, True)]):
+    for turn, kind in enumerate(["find", "menu", "menu, two clicks at once", "menu, window behind another", "menu, menu again", "no menu"]):
+        menu, quick = kind.startswith("menu"), True
         # Each end is a killed app, so the next start offers the same copy again
         saved = "saved-data"
         if turn == 0: shutil.copytree(DATA, saved)
         else: shutil.rmtree(DATA, ignore_errors=True); shutil.copytree(saved, DATA)
         s = STEP = Step(project=False, fresh=False); s.shot(f"recover{turn}-start")
         if turn == 0: find_not_now(); s.close(); continue
+        if "behind" in kind:
+            import subprocess
+            note = subprocess.Popen(["notepad.exe"]); time.sleep(3)
         if menu: s.press(spot["Edit"], quick); time.sleep(1.5); s.shot(f"recover{turn}-menu")
+        if "again" in kind: s.app.move(spot["Window"][0], spot["Window"][1]); time.sleep(1); s.shot(f"recover{turn}-window-menu")
+        if "two" in kind: s.press(spot["Not now"], True); time.sleep(.06)
         for click in (1, 2, 3):
             s.press(spot["Not now"], quick); time.sleep(3); text = s.shot(f"recover{turn}-click{click}")
-            print("recover", turn, "menu" if menu else "no menu", "quick" if quick else "calm", "click", click, "CLOSED" if "recover dialog:" in text else "still open", flush=True)
+            print("recover", turn, kind, "click", click, "CLOSED" if "recover dialog:" in text else "still open", flush=True)
             if "recover dialog:" in text: break
+        if "behind" in kind: os.system("taskkill /f /im notepad.exe >nul 2>&1")
         s.close()
 
 

@@ -31,11 +31,14 @@ def strokes(app):
         app.drag((cx - 80, cy), (cx + 80, cy), steps, ms, hold); time.sleep(3)
         app.move(5, 500); time.sleep(25)
         app.shot(f"stroke-{name}"); print(name, json.dumps(app.call("session.inspect").get("history")), flush=True)
-        app.call("command.run", {"id": "edit.undo", "params": {}}); time.sleep(12)
+        print(app.under(cx, cy), flush=True)
+        try: app.run("edit.undo")
+        except RuntimeError as e: print(e)
+        time.sleep(12)
 
 
 def clone(app):
-    cx, cy = ball(app)
+    cx, cy = ball(app); print(app.under(cx, cy), flush=True)
     app.run("tool.clone"); time.sleep(4); app.shot("clone-none")
     app.move(cx, cy); time.sleep(1); app.key(0x56, True); time.sleep(1); app.click(cx, cy); time.sleep(1); app.key(0x56, False); time.sleep(4)
     app.shot("clone-set"); print("clone source", json.dumps(app.run("tool.state").get("clone_source")), flush=True)

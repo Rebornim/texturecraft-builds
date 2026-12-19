@@ -1,7 +1,7 @@
 """Starts the app, talks to its control port and moves the real Windows mouse and keyboard over its window."""
 import base64, ctypes, io, json, os, socket, subprocess, time
 from ctypes import wintypes
-from PIL import Image
+from PIL import Image, ImageGrab
 
 U = ctypes.windll.user32
 U.SetProcessDPIAware()
@@ -63,7 +63,9 @@ class App:
         return self.call("command.run", {"id": id, "params": params})
 
     def shot(self, name=None, box=None):
-        im = Image.open(io.BytesIO(base64.b64decode(self.call("ui.screenshot")["png"]))).convert("RGB")
+        # A capture of the screen: the old build's own screenshot never answers once the mouse has moved
+        r = wintypes.RECT(); U.GetClientRect(self.hwnd, ctypes.byref(r)); x, y = self.to_screen(0, 0)
+        im = ImageGrab.grab().convert("RGB").crop((x, y, x + r.right, y + r.bottom))
         if box: im = im.crop(box)
         if name: im.save(f"out/{name}.png")
         return im
@@ -74,6 +76,11 @@ class App:
     def move(self, x, y):
         sx, sy = self.to_screen(x, y); w, h = U.GetSystemMetrics(0), U.GetSystemMetrics(1)
         U.mouse_event(MOVE, int((sx * 65536 + w // 2) / w), int((sy * 65536 + h // 2) / h), 0, 0)
+
+    def under(self, x, y):
+        p = wintypes.POINT(*self.to_screen(x, y)); U.WindowFromPoint.restype = wintypes.HWND
+        U.GetForegroundWindow.restype = wintypes.HWND
+        return {"app": self.hwnd, "under": U.WindowFromPoint(p), "front": U.GetForegroundWindow(), "origin": self.to_screen(0, 0), "alive": not U.IsHungAppWindow(self.hwnd)}
 
     def click(self, x, y):
         self.move(x, y); time.sleep(.3); U.mouse_event(DOWN, 0, 0, 0, 0); time.sleep(.08); U.mouse_event(UP, 0, 0, 0, 0); time.sleep(.6)

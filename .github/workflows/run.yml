@@ -5,6 +5,7 @@ on:
     inputs:
       before_run: {required: true, default: "0"}
       after_run: {required: true, default: "0"}
+      builds: {required: true, default: '["before","after"]'}
       label: {required: false, default: "windows drive"}
 permissions:
   contents: read
@@ -16,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: [before, after]
+        build: ${{ fromJSON(inputs.builds) }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}

@@ -33,12 +33,20 @@ def open_and_close(app, tag, at):
     app.move(*at); time.sleep(2); app.shot(f"{tag}-0-rest")
     app.click(*at); time.sleep(3); app.shot(f"{tag}-1-open")
     escape(app)
-    for wait in (.3, 1, 3):
-        time.sleep(wait); app.shot(f"{tag}-2-{wait}s-after-escape")
+    start = time.time(); shots = []
+    while time.time() - start < 4:
+        shots.append((time.time() - start, app.shot())); time.sleep(.05)
+    x, y = int(at[0]), int(at[1])
+    last = shots[-1][1]; last.save(f"out/{tag}-2-end.png")
+    # The menu counts as gone in the first picture whose area around the opener equals the last one
+    box = (max(0, x - 200), max(0, y - 330), x + 200, y + 330)
+    from PIL import ImageChops
+    gone = next(t for t, im in shots if ImageChops.difference(im.crop(box), last.crop(box)).point(lambda v: 255 if v > 24 else 0).getbbox() is None)
+    print(f"{tag}: gone {gone:.2f} s after Escape, {len(shots)} pictures", flush=True)
 
 
 def menus(app):
-    for tag, name, role in [("effect", "Add effect", "button"), ("file", "File", None), ("viewmode", "View mode", None), ("camera", "View camera", None), ("shader", "Show or hide texture sets", "button")]:
+    for tag, name, role in [("effect", "Add effect", "button"), ("file", "File", None), ("shader", "Show or hide texture sets", "button")]:
         try: open_and_close(app, tag, spot(app, name, role))
         except RuntimeError as e: print(tag, e, flush=True)
         time.sleep(2)
@@ -56,8 +64,8 @@ def floated(app):
     W, H = app.shot().size
     app.drag(spot(app, "Layers", "tab"), (W * .45, H * .45), 12, 150, .5); time.sleep(8)
     ImageGrab.grab().save("out/float-0.png")
-    at = spot(app, "Add effect", "button")
-    app.click(*at); time.sleep(3); ImageGrab.grab().save("out/float-1-open.png")
+    # The search does not reach the floating window, so its button is found by its place in the first run
+    app.click(696, 517); time.sleep(3); ImageGrab.grab().save("out/float-1-open.png")
     escape(app)
     for wait in (.3, 1, 3):
         time.sleep(wait); ImageGrab.grab().save(f"out/float-2-{wait}s-after-escape.png")

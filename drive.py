@@ -18,12 +18,12 @@ GPU = os.environ.get("N1_GPU_LAYERS") == "1"
 
 
 class Step:
-    def __init__(self, project=True, control=False, fresh=True):
+    def __init__(self, project=True, control=False, fresh=True, settle=True):
         if fresh: shutil.rmtree(DATA, ignore_errors=True)
         known = set(glob.glob("app/texturecraft-test-log-*.txt")); time.sleep(1.2)
         self.app = App(exe, *SIZE, args=[PROJECT] if project else [], control=control)
         self.path = (set(glob.glob("app/texturecraft-test-log-*.txt")) - known).pop(); self.at = 0
-        self.mark("start"); self.settle(90 if project and not control else 60)
+        self.mark("start"); settle and self.settle(90 if project and not control else 60)
 
     def settle(self, most=60):
         """Waits until the log stops growing and the app uses no processor time."""
@@ -192,6 +192,36 @@ def recover():
             print("recover", turn, kind, "click", click, "CLOSED" if "recover dialog:" in text else "still open", flush=True)
             if "recover dialog:" in text: break
         if "behind" in kind: os.system("taskkill /f /im notepad.exe >nul 2>&1")
+        s.close()
+
+
+def frozen():
+    """Clicks that arrive while the window is frozen by the first compositing after a stroke or a start."""
+    global STEP
+    w, h = SIZE
+    def stroke(s, i): s.app.drag((w * .30, h * (.40 + .03 * i)), (w * .36, h * (.40 + .03 * i)), 8, 20, .05)
+    for gap in (.12, .6, 1.5):
+        s = Step(True)
+        stroke(s, 0); s.press(spot["Window"], True); time.sleep(gap); s.press(spot["Reset UI"], True)
+        for at in (1, 4, 20):
+            time.sleep(at); text = s.shot(f"frozen-reset{gap}-after{at}")
+            print("frozen reset", gap, at, "opened" if "question opened" in text else "-", "RESET" if "RESET the" in text else "", flush=True)
+        s.press(spot["Cancel"], True); time.sleep(4); text = s.shot(f"frozen-reset{gap}-cancel"); print("cancel", "RESET" if "RESET the" in text else "not reset", flush=True)
+        s.go(spot["thumb"], True); time.sleep(2.5); s.shot(f"frozen-tip{gap}-shown")
+        s.app.key(0x11, True); s.key(0x5A); s.app.key(0x11, False); s.app.move(w * .42, h * .86)
+        for at in (1, 4, 15): time.sleep(at); s.shot(f"frozen-tip{gap}-left{at}")
+        s.close()
+    s = Step(); [stroke(s, i) for i in range(3)]; time.sleep(60); s.shot("frozen-painted"); s.close()
+    saved = "saved-frozen"; shutil.copytree(DATA, saved)
+    for turn, gap in enumerate((None, .3, 1.5, 3)):
+        shutil.rmtree(DATA, ignore_errors=True); shutil.copytree(saved, DATA)
+        s = STEP = Step(fresh=False, settle=gap is None); s.shot(f"frozen-recover{turn}-start")
+        if gap is None: find_not_now(); s.close(); continue
+        s.press(spot["Edit"], True); time.sleep(gap)
+        for click in (1, 2):
+            s.press(spot["Not now"], True); time.sleep(gap); text = s.shot(f"frozen-recover{turn}-click{click}")
+            print("frozen recover", gap, click, "CLOSED" if "recover dialog:" in text else "still open", flush=True)
+        time.sleep(20); text = s.shot(f"frozen-recover{turn}-later"); print("frozen recover", gap, "later", "CLOSED" if "recover dialog:" in text else "-", flush=True)
         s.close()
 
 

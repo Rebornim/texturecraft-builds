@@ -3,10 +3,10 @@ run-name: "${{ inputs.label }}"
 on:
   workflow_dispatch:
     inputs:
-      before_run: {required: true, default: "0"}
-      after_run: {required: true, default: "0"}
-      builds: {required: true, default: '["before","after"]'}
-      label: {required: false, default: "windows drive"}
+      tag: {required: true, default: "test-windows-regressions-0"}
+      scales: {required: true, default: '[100, 125, 150]'}
+      steps: {required: true, default: "tips cut reset recover"}
+      label: {required: false, default: "N1 windows drive"}
 permissions:
   contents: read
   actions: read
@@ -17,16 +17,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        build: ${{ fromJSON(inputs.builds) }}
+        scale: ${{ fromJSON(inputs.scales) }}
     steps:
       - uses: actions/checkout@v4
         with: {persist-credentials: false}
-      - uses: actions/download-artifact@v4
-        with:
-          name: texturecraft-exe
-          path: app
-          run-id: ${{ matrix.build == 'before' && inputs.before_run || inputs.after_run }}
-          github-token: ${{ github.token }}
+      - name: Download the test build
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p app
+          gh release download ${{ inputs.tag }} -R Rebornim/texturecraft -p '*.exe' -O app/texturecraft.exe
+          sha256sum app/texturecraft.exe
       - name: Screen size
         shell: pwsh
         continue-on-error: true
@@ -52,10 +54,12 @@ jobs:
         run: |
           python -m pip install -q pillow numpy
           mkdir -p out
-          python drive.py app/texturecraft.exe ${{ matrix.build }} 2>&1 | tee out/drive.log
+          python scale.py ${{ matrix.scale }} 2>&1 | tee out/scale.log
+          python drive.py app/texturecraft.exe ${{ matrix.scale }} ${{ inputs.steps }} 2>&1 | tee out/drive.log
+          cp app/texturecraft-test-log-*.txt out/ || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: drive-${{ matrix.build }}
+          name: drive-${{ matrix.scale }}
           path: out/
           retention-days: 14

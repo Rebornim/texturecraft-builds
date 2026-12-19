@@ -4,14 +4,14 @@ from ctypes import wintypes
 from PIL import Image, ImageGrab
 
 U = ctypes.windll.user32
-U.SetProcessDPIAware()
-PORT, TOKEN = 7911, "n3r-windows-drive-token"
+U.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+PORT, TOKEN = 7911, "n1-windows-drive-token"
 WHEEL, DOWN, UP, MOVE = 0x0800, 0x0002, 0x0004, 0x8001
 
 
 class App:
     def __init__(self, exe, w=1600, h=1000):
-        env = dict(os.environ, TEXTURECRAFT_CONTROL_TOKEN=TOKEN, TEXTURECRAFT_NO_PREFS="1")
+        env = dict(os.environ, TEXTURECRAFT_CONTROL_TOKEN=TOKEN)
         self.log = open("out/app.log", "ab")
         self.proc = subprocess.Popen([exe, "--control", str(PORT)], env=env, stdout=self.log, stderr=self.log)
         for _ in range(120):
@@ -27,7 +27,8 @@ class App:
             raise SystemExit("no control port")
         time.sleep(5)
         self.hwnd = self.window()
-        self.resize(w, h)
+        U.SetWindowPos(wintypes.HWND(self.hwnd), ctypes.c_void_p(0), 0, 0, 0, 0, 0x0001)
+        if w: self.resize(w, h)
 
     def window(self):
         found = []
@@ -44,7 +45,7 @@ class App:
 
     def resize(self, w, h):
         self.call("ui.resize", {"width": w, "height": h}); time.sleep(1.5)
-        U.SetWindowPos(wintypes.HWND(self.hwnd), ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001)
+        U.SetWindowPos(wintypes.HWND(self.hwnd), ctypes.c_void_p(0), 0, 0, 0, 0, 0x0001)
         U.SetForegroundWindow(self.hwnd); time.sleep(1.5)
 
     def call(self, method, params=None):

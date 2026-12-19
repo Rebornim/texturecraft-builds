@@ -24,13 +24,19 @@ def ball(app):
     return x + w / 2, y + h / 2
 
 
+def view_shot(app, name):
+    import base64
+    try: open(f"out/{name}.png", "wb").write(base64.b64decode(app.call("viewport.screenshot", {"view": "3d"})["png"]))
+    except Exception as e: print("view shot", e, flush=True)
+
+
 def strokes(app):
     cx, cy = ball(app)
     # ms is above a software-rendered frame, so each step is a frame of its own, as on a real graphics card
     for name, steps, ms, hold in [("1-step", 1, 400, .5), ("4-steps", 4, 400, .5), ("40-steps", 40, 120, .5), ("burst", 4, 5, .02)]:
         app.drag((cx - 80, cy), (cx + 80, cy), steps, ms, hold); time.sleep(3)
         app.move(5, 500); time.sleep(25)
-        app.shot(f"stroke-{name}"); print(name, json.dumps(app.call("session.inspect").get("history")), flush=True)
+        app.shot(f"stroke-{name}"); view_shot(app, f"view-{name}"); print(name, json.dumps(app.call("session.inspect").get("history")), flush=True)
         print(app.under(cx, cy), flush=True)
         try: app.run("edit.undo")
         except RuntimeError as e: print(e)
@@ -66,8 +72,11 @@ def alpha(app):
             found = app.call("ui.find", {"name": "Alpha source"}); print("slot", json.dumps(found)[:400], flush=True)
         except RuntimeError as e:
             print("find", e, flush=True)
-    for k, dy in enumerate((200, 225, 250)):
-        app.click(W - 200, tab[1] + dy); time.sleep(3); app.shot(f"{tag}-2-{k}")
+    spots = [(W - 200, tab[1] + dy) for dy in (155, 180, 205)]
+    if not BEFORE:
+        x, y, w, h = found["rect"]; spots = [(x + w / 2, y + h / 2)]
+    for k, at in enumerate(spots):
+        app.click(*at); time.sleep(3); app.shot(f"{tag}-2-{k}")
         app.wheel(-120); time.sleep(2); app.shot(f"{tag}-3-{k}")
         app.key(0x1B, True); app.key(0x1B, False); time.sleep(2)
 

@@ -31,6 +31,22 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Software Vulkan
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p out mesa
+          gh release download -R pal1000/mesa-dist-win -p 'mesa3d-*-release-msvc.7z' -D mesa
+          7z x -bd -y -omesa mesa/*.7z > /dev/null
+          find mesa -name 'lvp_icd*' -o -name 'vulkan_lvp*' | tee out/vulkan.txt
+          ls "/c/Windows/System32/vulkan-1.dll" | tee -a out/vulkan.txt || true
+          loader=$(find "/c/Program Files (x86)/Microsoft/Edge/Application" "/c/Program Files/Google/Chrome/Application" -name vulkan-1.dll 2>/dev/null | head -1)
+          echo "loader $loader" | tee -a out/vulkan.txt
+          cp "$loader" app/
+          icd=$(find "$PWD/mesa/x64" -name 'lvp_icd*.json' | head -1)
+          echo "VK_DRIVER_FILES=$(cygpath -w "$icd")" >> "$GITHUB_ENV"
+          echo "WGPU_BACKEND=vulkan" >> "$GITHUB_ENV"
       - name: Drive
         shell: bash
         run: |
